@@ -3,10 +3,10 @@ import { onAuthChange, loginWithGoogle, logout } from './auth';
 import { showToast, openOverlay, closeOverlay, textEl, iconEl, button } from './ui';
 import { submitFeedback } from './feedback';
 import {
-  todayKey, dateKey, labelOf, monthKey, daysInMonth, hashString,
+  todayKey, dateKey, labelOf, monthKey, daysInMonth,
 } from './dates';
 import {
-  FOODS, FOOD_KEYS, BUILTIN_RECIPES, foodDef, iconSvg, isFoodKey,
+  FOODS, FOOD_KEYS, BUILTIN_RECIPES, foodDef, iconSvg, isFoodKey, recipeRarity,
 } from './foods';
 import {
   subscribeDays, subscribeRecipes, subscribeFavorites, changeCount, removeRecipeLog,
@@ -16,9 +16,11 @@ import {
   countsOn, isAchieved, proteinOf, streak, summarizeMonth,
 } from './stats';
 import { DayLog, FoodKey, Recipe } from './types';
-import { announceRankUp, renderRankCard } from './wakuwaku';
+import {
+  Rarity, announceRankUp, celebrate, pickOne, rarityLabelText, rarityOddsText, renderRankCard, rollRarity,
+} from './wakuwaku';
 import { XP_HINT, computeRank } from './mame-waku';
-import { initClickTracking } from './analytics';
+import { initClickTracking, track } from './analytics';
 
 initClickTracking();
 
@@ -95,7 +97,8 @@ interface State {
   favorites: Set<string>;
   viewYear: number;
   viewMonth: number;
-  pickOffset: number;
+  gachaFood: FoodKey | 'any';
+  gachaResult: { id: string; rarity: Rarity } | null;
   recipeFilter: RecipeFilter;
   formFood: FoodKey;
   modalDate: string | null;
@@ -112,7 +115,8 @@ const state: State = {
   favorites: new Set(),
   viewYear: now.getFullYear(),
   viewMonth: now.getMonth(),
-  pickOffset: 0,
+  gachaFood: 'any',
+  gachaResult: null,
   recipeFilter: 'natto',
   formFood: 'natto',
   modalDate: null,
@@ -258,31 +262,105 @@ function renderToday(): void {
 // ============================================================
 // Render: 今日のおすすめ
 // ============================================================
-function renderPick(): void {
-  const list = allRecipes();
-  const recipe = list[(hashString(todayKey()) + state.pickOffset) % list.length];
-  const favOn = state.favorites.has(recipe.id);
+const GACHA_FOODS: { key: FoodKey | 'any'; label: string }[] = [
+  { key: 'any', label: 'おまかせ' },
+  ...FOODS.map((f) => ({ key: f.key as FoodKey | 'any', label: f.label })),
+];
 
-  const head = document.createElement('div');
-  head.className = 'pick__head';
-  head.append(foodTag(recipe.food), favButton(recipe, favOn));
-
-  const eat = button('これを食べた', 'btn btn--primary', () => { void addFood(todayKey(), recipe.food, recipe); });
-  eat.disabled = isPending(`eat:${recipe.id}`);
-  const other = button('ほかの案', 'btn btn--ghost', () => {
-    state.pickOffset += 1 + Math.floor(Math.random() * (list.length - 1));
-    renderPick();
+/** 食べたことのあるアレンジID（記録から計算。保存データは増やさない） */
+function eatenRecipeIds(): Set<string> {
+  const ids = new Set<string>();
+  state.days.forEach((d) => {
+    Object.keys(d.recipes).forEach((k) => {
+      const parsed = parseRecipeLogKey(k);
+      if (parsed) ids.add(parsed.id);
+    });
   });
-  const actions = document.createElement('div');
-  actions.className = 'pick__actions';
-  actions.append(eat, other);
+  return ids;
+}
 
-  pickCard.replaceChildren(
-    head,
-    textEl('h3', 'pick__title', recipe.title),
-    textEl('p', 'pick__note', recipe.note || 'メモなし'),
-    actions,
+let freshDraw = false;
+
+function drawGacha(): void {
+  const foods = state.gachaFood === 'any' ? FOOD_KEYS : [state.gachaFood];
+  const pool = allRecipes().filter((r) => foods.includes(r.food));
+  if (pool.length === 0) return;
+  const want = rollRarity();
+  const order: Rarity[] = want === 'super' ? ['super', 'rare', 'common'] : want === 'rare' ? ['rare', 'common', 'super'] : ['common', 'rare', 'super'];
+  for (const rarity of order) {
+    let sub = pool.filter((r) => recipeRarity(r) === rarity);
+    if (sub.length > 1) sub = sub.filter((r) => r.id !== state.gachaResult?.id); // 同じものが続かないように
+    const picked = pickOne(sub);
+    if (!picked) continue;
+    state.gachaResult = { id: picked.id, rarity };
+    freshDraw = true;
+    track('arrange_gacha', { food: picked.food, rarity });
+    if (rarity !== 'common') celebrate(rarity === 'super' ? 56 : 30);
+    break;
+  }
+  renderPick();
+}
+
+function renderPick(): void {
+  pickCard.className = 'pick card-surface waku-gacha';
+  const eaten = eatenRecipeIds();
+  const builtinEaten = BUILTIN_RECIPES.filter((r) => eaten.has(r.id)).length;
+
+  const tabs = document.createElement('div');
+  tabs.className = 'tabs';
+  tabs.setAttribute('role', 'group');
+  tabs.setAttribute('aria-label', '引く品目');
+  GACHA_FOODS.forEach((f) => {
+    const b = button(f.label, `tab${state.gachaFood === f.key ? ' is-active' : ''}`, () => {
+      state.gachaFood = f.key;
+      renderPick();
+    });
+    b.setAttribute('aria-pressed', String(state.gachaFood === f.key));
+    tabs.append(b);
+  });
+
+  const draw = button(state.gachaResult ? 'もう一回引く' : 'アレンジを引く', 'waku-gacha__draw', drawGacha);
+  const parts: HTMLElement[] = [
+    textEl('p', 'waku-gacha__lead', '品目を選んで引くと、今日のアレンジが出ます。レアが出るかも。'),
+    tabs,
+  ];
+  const drawWrap = document.createElement('div');
+  drawWrap.style.margin = '12px 0 0';
+  drawWrap.append(draw);
+  parts.push(drawWrap);
+
+  const recipe = state.gachaResult ? findRecipe(state.gachaResult.id) : undefined;
+  if (state.gachaResult && recipe) {
+    const rarity = state.gachaResult.rarity;
+    const card = document.createElement('div');
+    card.className = `waku-card waku-card--${rarity}${freshDraw ? ' is-new' : ''}`;
+    freshDraw = false;
+    const head = document.createElement('div');
+    head.className = 'pick__head';
+    head.append(textEl('span', 'waku-card__rarity', rarityLabelText(rarity)), favButton(recipe, state.favorites.has(recipe.id)));
+    const eat = button('これを食べた', 'btn btn--primary', () => { void addFood(todayKey(), recipe.food, recipe); });
+    eat.disabled = isPending(`eat:${recipe.id}`);
+    const actions = document.createElement('div');
+    actions.className = 'waku-card__actions';
+    actions.append(eat);
+    card.append(
+      head,
+      foodTag(recipe.food),
+      textEl('div', 'waku-card__title', recipe.title),
+      textEl('p', 'waku-card__text', recipe.note || 'メモなし'),
+      textEl('p', 'waku-card__text', eaten.has(recipe.id) ? '食べたことがあります' : 'まだ食べていないアレンジです'),
+      actions,
+    );
+    parts.push(card);
+  } else {
+    state.gachaResult = null;
+  }
+
+  parts.push(
+    textEl('p', 'waku-gacha__odds', rarityOddsText()),
+    textEl('p', 'waku-gacha__odds', `アレンジ図鑑: ${builtinEaten} / ${BUILTIN_RECIPES.length} 食べた`),
   );
+  pickCard.replaceChildren(...parts);
 }
 
 const STAR = '<svg width="22" height="22" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M32 8 L39 24 L56 25.5 L43 37 L47 54 L32 45 L17 54 L21 37 L8 25.5 L25 24 Z"/></svg>';

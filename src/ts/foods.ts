@@ -1,4 +1,5 @@
 import { FoodKey, Recipe } from './types';
+import type { Rarity } from './wakuwaku';
 
 export interface FoodDef {
   key: FoodKey;
@@ -64,3 +65,18 @@ export const BUILTIN_RECIPES: Recipe[] = [
   { id: 'b-eda-egg', food: 'edamame', title: '枝豆入り卵焼き', note: '卵液にむき枝豆を混ぜて焼く。お弁当の彩りにも。', builtin: true },
   { id: 'b-eda-soup', food: 'edamame', title: '枝豆の冷製スープ', note: '枝豆と牛乳・コンソメをミキサーにかけて冷やすだけ。', builtin: true },
 ];
+
+/** ガチャのレア度。ここに無いアレンジ（自作を含む）はコモン */
+const RECIPE_RARITY: Record<string, Rarity> = {
+  'b-natto-toast': 'super',
+  'b-natto-avocado': 'rare',
+  'b-natto-ume': 'rare',
+  'b-tofu-caprese': 'super',
+  'b-tofu-olive': 'rare',
+  'b-tofu-agedashi': 'rare',
+  'b-eda-soup': 'super',
+  'b-eda-peperon': 'rare',
+  'b-eda-cheese': 'rare',
+};
+
+export const recipeRarity = (r: Recipe): Rarity => RECIPE_RARITY[r.id] ?? 'common';

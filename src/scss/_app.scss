@@ -243,6 +243,10 @@ $foods: (
   }
 }
 
+.pick .waku-card:not(.is-new) {
+  animation: none; // 引いた直後だけ演出（記録の更新で再生し直さない）
+}
+
 .fav-btn {
   display: inline-flex;
   padding: 6px;
