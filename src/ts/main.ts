@@ -16,6 +16,8 @@ import {
   countsOn, isAchieved, proteinOf, streak, summarizeMonth,
 } from './stats';
 import { DayLog, FoodKey, Recipe } from './types';
+import { announceRankUp, renderRankCard } from './wakuwaku';
+import { XP_HINT, computeRank } from './mame-waku';
 import { initClickTracking } from './analytics';
 
 initClickTracking();
@@ -522,8 +524,20 @@ function renderRecipes(): void {
   btnRecipeSubmit.disabled = isPending('recipe:create');
 }
 
+// ランク（称号）。記録が読み込まれてから判定する（読み込み前の0件で保存してしまわないため）
+let daysLoaded = false;
+
+function renderRank(): void {
+  const box = document.getElementById('rank-box');
+  if (!box || !state.uid || !daysLoaded) return;
+  const r = computeRank(state.days);
+  renderRankCard(box, r, XP_HINT);
+  announceRankUp(`mame-rank-${state.uid}`, r, true, `Lv.${r.level} になりました。まいにちの一口が、ちゃんと積み上がっています。`);
+}
+
 function renderAll(): void {
   if (!state.uid) return;
+  renderRank();
   renderToday();
   renderPick();
   renderCalendar();
@@ -536,6 +550,7 @@ function renderAll(): void {
 // Auth
 // ============================================================
 function stopSubscriptions(): void {
+  daysLoaded = false;
   state.unsubscribers.forEach((u) => u());
   state.unsubscribers = [];
 }
@@ -571,7 +586,7 @@ function handleUser(user: User | null): void {
 
   renderAll();
   state.unsubscribers.push(
-    subscribeDays(user.uid, (days) => { state.days = days; renderAll(); }, onLoadError),
+    subscribeDays(user.uid, (days) => { state.days = days; daysLoaded = true; renderAll(); }, onLoadError),
     subscribeRecipes(user.uid, (list) => { state.customRecipes = list; renderAll(); }, onLoadError),
     subscribeFavorites(user.uid, (ids) => { state.favorites = ids; renderAll(); }, onLoadError),
   );
