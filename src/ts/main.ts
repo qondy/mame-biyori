@@ -13,7 +13,7 @@ import {
   createRecipe, deleteRecipe, setFavorite,
 } from './store';
 import {
-  countsOn, isAchieved, proteinOf, streak, summarizeMonth,
+  countsOn, isAchieved, proteinOf, streak, summarizeMonth, totalOf,
 } from './stats';
 import { DayLog, FoodKey, Recipe } from './types';
 import {
@@ -21,6 +21,7 @@ import {
 } from './wakuwaku';
 import { XP_HINT, computeRank } from './mame-waku';
 import { initClickTracking, track } from './analytics';
+import { HeatLevel, YEAR_WEEKS, buildWeeks, renderYearHeatmap, summarizeWeeks } from './year-heatmap';
 
 initClickTracking();
 
@@ -414,6 +415,27 @@ function renderCalendar(): void {
   calendarGrid.replaceChildren(...cells);
 }
 
+// ============================================================
+// Render: この1年のヒートマップ
+// ============================================================
+const yearHeatmap = $('year-heatmap');
+
+function renderYearMap(): void {
+  const today = todayKey();
+  const { days, best } = summarizeWeeks(buildWeeks(today, YEAR_WEEKS), (key) => isAchieved(countsOn(state.days, key)));
+  renderYearHeatmap(yearHeatmap, {
+    today,
+    levelOf: (key) => Math.min(4, totalOf(countsOn(state.days, key))) as HeatLevel,
+    labelOf: (key) => {
+      const counts = countsOn(state.days, key);
+      return totalOf(counts) > 0
+        ? `${labelOf(key)} ${FOODS.map((f) => `${f.label}${counts[f.key]}回`).join('・')}`
+        : `${labelOf(key)} 記録なし`;
+    },
+    summary: days > 0 ? `この1年で達成 ${days}日・いちばん長い連続 ${best}日` : 'まだ記録がありません',
+  });
+}
+
 function renderLegend(): void {
   const items = FOODS.map((f) => {
     const el = document.createElement('span');
@@ -619,6 +641,7 @@ function renderAll(): void {
   renderToday();
   renderPick();
   renderCalendar();
+  renderYearMap();
   renderSummary();
   renderRecipes();
   if (dayOverlay.classList.contains('is-open')) renderDayModal();
