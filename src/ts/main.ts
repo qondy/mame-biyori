@@ -22,6 +22,8 @@ import {
 import { XP_HINT, computeRank } from './mame-waku';
 import { initClickTracking, track } from './analytics';
 import { HeatLevel, YEAR_WEEKS, buildWeeks, renderYearHeatmap, summarizeWeeks } from './year-heatmap';
+import { db } from './firebase';
+import { mountPushPanel, forgetPushOnLogout } from './webpush';
 
 initClickTracking();
 
@@ -37,6 +39,7 @@ const userAvatar = $<HTMLImageElement>('user-avatar');
 const userName = $('user-name');
 const btnGoogleLogin = $<HTMLButtonElement>('btn-google-login');
 const btnLogout = $<HTMLButtonElement>('btn-logout');
+const pushBox = $('push-box');
 
 const todayDateEl = $('today-date');
 const streakNumEl = $('streak-num');
@@ -687,6 +690,13 @@ function handleUser(user: User | null): void {
 
   renderAll();
   state.unsubscribers.push(
+    mountPushPanel({
+      box: pushBox,
+      db,
+      user,
+      description: '毎晩21時ごろ、今日の納豆・豆腐・枝豆の記録がまだのときにお知らせします。',
+      onTrack: (name) => track(name),
+    }),
     subscribeDays(user.uid, (days) => { state.days = days; daysLoaded = true; renderAll(); }, onLoadError),
     subscribeRecipes(user.uid, (list) => { state.customRecipes = list; renderAll(); }, onLoadError),
     subscribeFavorites(user.uid, (ids) => { state.favorites = ids; renderAll(); }, onLoadError),
@@ -711,12 +721,19 @@ btnGoogleLogin.addEventListener('click', async () => {
   }
 });
 
+let loggingOut = false;
 btnLogout.addEventListener('click', async () => {
+  if (loggingOut) return;
+  loggingOut = true;
   try {
+    // この端末に前の人の通知が届き続けないよう、ログアウトの前に通知の登録を外す
+    if (state.uid) await forgetPushOnLogout(db, state.uid);
     await logout();
   } catch (err) {
     console.error(err);
     showToast('ログアウトに失敗しました');
+  } finally {
+    loggingOut = false;
   }
 });
 
